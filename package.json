@@ -1,0 +1,110 @@
+{
+  "name": "subq-toolkit",
+  "version": "0.1.0",
+  "description": "Unofficial TypeScript toolkit and CLI for the SubQ API (Savant + Snap): OpenAI-SDK guards, Responses/Files/Conversations helpers, typed decisions, cost estimates. Not affiliated with Subquadratic.",
+  "license": "MIT",
+  "author": {
+    "name": "drhema",
+    "url": "https://wln.ai"
+  },
+  "homepage": "https://github.com/dublyo/subq#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dublyo/subq.git"
+  },
+  "bugs": {
+    "url": "https://github.com/dublyo/subq/issues"
+  },
+  "keywords": [
+    "subq",
+    "subq-savant",
+    "savant",
+    "subq-snap",
+    "subquadratic",
+    "openai-compatible",
+    "long-context",
+    "llm",
+    "ai",
+    "decisions",
+    "classification",
+    "sdk",
+    "cli",
+    "typescript"
+  ],
+  "type": "commonjs",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.cts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./decisions": {
+      "import": {
+        "types": "./dist/decisions.d.mts",
+        "default": "./dist/decisions.mjs"
+      },
+      "require": {
+        "types": "./dist/decisions.d.cts",
+        "default": "./dist/decisions.cjs"
+      }
+    },
+    "./node": {
+      "import": {
+        "types": "./dist/node.d.mts",
+        "default": "./dist/node.mjs"
+      },
+      "require": {
+        "types": "./dist/node.d.cts",
+        "default": "./dist/node.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "subq-toolkit": "dist/cli.mjs"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "tsup && node scripts/fix-cjs-dts.mjs",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:pack": "node scripts/pack-check.mjs",
+    "test:smoke": "node scripts/runtime-smoke.mjs",
+    "test:live": "vitest run --config vitest.live.config.mts",
+    "lint:pkg": "publint && attw --pack . --profile node16",
+    "check": "npm run typecheck && npm run build && npm run test && npm run lint:pkg && npm run test:pack",
+    "prepublishOnly": "npm run check"
+  },
+  "dependencies": {
+    "ignore": "^7.0.5",
+    "openai": ">=7.71.0 <8"
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.5",
+    "@edge-runtime/vm": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.28.2",
+    "publint": "^0.3.25",
+    "tsup": "^9.0.0",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
+  }
+}

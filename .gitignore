@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+*.tgz
+.env
+.env.*
+research/
+.npm-cache/
+.DS_Store
+.claude/
+*.log

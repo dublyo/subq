@@ -1,0 +1,58 @@
+name: Release
+
+# Publishes to npm when a v* tag is pushed (SPEC §11). Every publish needs the
+# owner's explicit OK: pushing the tag is that OK.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write # OIDC for npm trusted publishing and --provenance
+    env:
+      SUBQ_REQUIRE_DIST: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          cache: npm
+      # Trusted publishing needs npm 11.5.1 or newer.
+      - run: npm install -g npm@latest
+      - run: npm ci
+
+      - name: Tag matches package.json version
+        run: |
+          pkg="v$(node -p 'require("./package.json").version')"
+          if [ "$pkg" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match package.json version $pkg" >&2
+            exit 1
+          fi
+
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test
+      - run: npm run lint:pkg
+      - run: npm run test:pack
+      - run: npm run test:smoke
+
+      # npm trusted publishing (GitHub OIDC): configure it once on npmjs.com
+      # (package settings -> Trusted publishing -> GitHub Actions, repo dublyo/subq,
+      # workflow release.yml, environment npm). No token is stored.
+      #
+      # Fallback if trusted publishing isn't set up: add an NPM_TOKEN repository
+      # secret (an npm granular access token with publish rights to subq-toolkit)
+      # and uncomment the env block below. --provenance still works with a token
+      # because id-token: write is granted above.
+      - name: Publish
+        run: npm publish --provenance --access public
+        # env:
+        #   NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
