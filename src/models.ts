@@ -59,6 +59,17 @@ export const SNAP_LIMITS_1_3: SnapLimits = {
   maxBodyBytes: 13 * MiB,
 };
 
+/**
+ * subq-snap-1.2 (retired 2026-12-04, routed to 1.3), live-tested 2026-12-05: it accepted
+ * 5 images and 129 questions, accepted 255 choice options and rejected 256 (400
+ * validation_error), while 1.3 accepted 256. So it has 1.3's limits except 255 options.
+ */
+export const SNAP_LIMITS_1_2: SnapLimits = {
+  ...SNAP_LIMITS_1_3,
+  maxChoiceOptions: 255,
+};
+
+/** subq-snap-1.1 and subq-snap-preview: the documented old limits (not live-tested). */
 export const SNAP_LIMITS_OLD: SnapLimits = {
   ...SNAP_LIMITS_1_3,
   maxQuestions: 128,
@@ -144,7 +155,7 @@ export const MODELS: Readonly<Record<string, ModelInfo>> = {
     endpoints: ["decisions"],
     contextTokens: SNAP_CONTEXT,
     pool: "shared",
-    snapLimits: SNAP_LIMITS_OLD,
+    snapLimits: SNAP_LIMITS_1_2,
   },
   "subq-snap-1.1": {
     id: "subq-snap-1.1",

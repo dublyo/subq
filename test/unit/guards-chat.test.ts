@@ -10,6 +10,7 @@ const MODEL = "subq-savant-1.4";
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 2, 0, 0, 0, 3, 8, 2, 0, 0, 0]);
 const PDF = new TextEncoder().encode("%PDF-1.7\n%âã\n1 0 obj\n<<>>\nendobj\n");
+const TXT = new TextEncoder().encode("The secret word is heliotrope.");
 
 function makeCtx(over: Partial<GuardContext> = {}) {
   const warnings: SubqWarning[] = [];
@@ -123,6 +124,25 @@ describe("chat guards: fixable rows (fix mode warns once, strict mode throws)", 
       check: (b) => expect(b.tool_choice).toBe("auto"),
     },
     {
+      code: "nested_file_part",
+      body: chat({}, [{ type: "file", file: { filename: "note.txt", file_data: `data:text/plain;base64,${bytesToBase64(TXT)}` } }]),
+      check: (b) =>
+        expect((b.messages as Array<{ content: unknown[] }>)[0]!.content[0]).toEqual({
+          type: "file",
+          filename: "note.txt",
+          file_data: `data:text/plain;base64,${bytesToBase64(TXT)}`,
+        }),
+    },
+    {
+      code: "image_as_file",
+      body: chat({}, [{ type: "file", file: { filename: "dot.png", file_data: `data:application/octet-stream;base64,${bytesToBase64(PNG)}` } }]),
+      check: (b) =>
+        expect((b.messages as Array<{ content: unknown[] }>)[0]!.content[0]).toEqual({
+          type: "image_url",
+          image_url: { url: `data:image/png;base64,${bytesToBase64(PNG)}` },
+        }),
+    },
+    {
       code: "metadata_shape",
       body: chat({ metadata: { run: "a", tags: ["x", "y"], gone: null, n: 3 } }),
       check: (b) => expect(b.metadata).toEqual({ run: "a", tags: '["x","y"]', n: "3" }),
@@ -198,6 +218,99 @@ describe("chat guards: fixable rows (fix mode warns once, strict mode throws)", 
     const { body } = await fix(chat({ max_completion_tokens: 20_000, max_tokens: 40_000 }));
     expect(body.max_tokens).toBe(40_000);
     expect(body).not.toHaveProperty("max_completion_tokens");
+  });
+
+  it("max_completion_tokens is an info-level rename (SubQ accepts it, live-tested)", async () => {
+    const { warnings } = await fix(chat({ max_completion_tokens: 32_000 }));
+    expect(warnings[0]!.level).toBe("info");
+    expect(warnings[0]!.message).toContain("SubQ accepts it but documents max_tokens; renamed so the reasoning budget is predictable");
+  });
+
+  it("tool_choice_forced on Chat says SubQ silently ignores forced tool calls", async () => {
+    const { warnings } = await fix(chat({ tools: [{ type: "function", function: { name: "f" } }], tool_choice: "required" }));
+    expect(warnings[0]!.message).toContain("silently ignores forced tool calls");
+  });
+
+  it("response_format json_object passes through untouched (it works on Chat, live-tested)", async () => {
+    for (const strict of [false, true]) {
+      const input = chat({ response_format: { type: "json_object" } });
+      const c = makeCtx({ strict });
+      const res = await applyGuards(CHAT, input, c.ctx);
+      expect(res.body).toEqual(input);
+      expect(c.warnings).toEqual([]);
+    }
+  });
+});
+
+describe("chat guards: file parts (live-tested 2026-12-05)", () => {
+  const content = (b: Record<string, unknown>) => (b.messages as Array<{ content: unknown[] }>)[0]!.content;
+
+  it("nested_file_part: a nested file_id with a non-PDF filename is flattened", async () => {
+    const { body, warnings } = await fix(chat({}, [{ type: "file", file: { file_id: "file_1", filename: "notes.md" } }]));
+    expect(content(body)[0]).toEqual({ type: "file", file_id: "file_1", filename: "notes.md" });
+    expect(codes(warnings)).toEqual(["nested_file_part"]);
+  });
+
+  it("nested_file_part: raw base64 text with no filename is flattened (not a PDF by its bytes)", async () => {
+    const { body, warnings } = await fix(chat({}, [{ type: "file", file: { file_data: bytesToBase64(TXT) } }]));
+    expect(content(body)[0]).toEqual({ type: "file", file_data: bytesToBase64(TXT) });
+    expect(codes(warnings)).toEqual(["nested_file_part"]);
+  });
+
+  it("nested PDFs are left nested (by bytes, by declared type, or by filename)", async () => {
+    const parts = [
+      { type: "file", file: { file_data: bytesToBase64(PDF) } },
+      { type: "file", file: { file_data: `data:application/pdf;base64,${bytesToBase64(TXT)}` } },
+      { type: "file", file: { file_id: "file_1", filename: "Report.PDF" } },
+    ];
+    for (const p of parts) {
+      const { body, warnings } = await fix(chat({}, [p]));
+      expect(content(body)[0]).toEqual(p);
+      expect(codes(warnings)).not.toContain("nested_file_part");
+    }
+  });
+
+  it("a nested file_id with no filename can't be checked and is left as sent", async () => {
+    const p = { type: "file", file: { file_id: "file_1" } };
+    const { body, warnings } = await fix(chat({}, [p]));
+    expect(content(body)[0]).toEqual(p);
+    expect(warnings).toEqual([]);
+  });
+
+  it("flat file parts are left alone", async () => {
+    const p = { type: "file", filename: "note.txt", file_data: bytesToBase64(TXT) };
+    const { body, warnings } = await fix(chat({}, [p]));
+    expect(content(body)[0]).toEqual(p);
+    expect(warnings).toEqual([]);
+  });
+
+  it("image_as_file: flat raw-base64 JPEG and WebP become image_url data URIs", async () => {
+    const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1]);
+    const WEBP = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20]);
+    for (const [bytes, type] of [[JPEG, "image/jpeg"], [WEBP, "image/webp"]] as const) {
+      const { body, warnings, meta } = await fix(chat({}, [{ type: "file", filename: "x.bin", file_data: bytesToBase64(bytes) }]));
+      expect(content(body)[0]).toEqual({ type: "image_url", image_url: { url: `data:${type};base64,${bytesToBase64(bytes)}` } });
+      expect(codes(warnings)).toEqual(["image_as_file"]);
+      expect(meta.imagesSent).toBe(true);
+    }
+  });
+
+  it("image_as_file wins over nested_file_part, and the caller's body is untouched", async () => {
+    const input = chat({}, [{ type: "file", file: { filename: "dot.png", file_data: bytesToBase64(PNG) } }]);
+    const original = structuredClone(input);
+    const { warnings } = await fix(input);
+    expect(codes(warnings)).toEqual(["image_as_file"]);
+    expect(input).toEqual(original);
+  });
+
+  it("uploadInlineDocuments: a nested Word file is flattened, then uploaded as a flat file_id", async () => {
+    const docx = new Uint8Array([0x50, 0x4b, 3, 4, 1, 2, 3, 4]);
+    const { body, warnings, uploads } = await fix(chat({}, [{ type: "file", file: { filename: "notes.docx", file_data: bytesToBase64(docx) } }]), {
+      uploadInlineDocuments: true,
+    });
+    expect(uploads).toHaveLength(1);
+    expect(content(body)[0]).toEqual({ type: "file", file_id: "file_up1" });
+    expect(codes(warnings)).toEqual(["nested_file_part", "inline_document_retained"]);
   });
 });
 

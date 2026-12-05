@@ -7,6 +7,7 @@
 A TypeScript toolkit and CLI for the SubQ API (Savant and Snap).
 
 **Unofficial, not affiliated with Subquadratic (SubQ).**
+Developed by [WLN](https://wln.ai) (drhema).
 
 SubQ has no JavaScript SDK of its own. Its docs tell you to use the `openai` package with a different base URL, and ordinary OpenAI code then hits SubQ's rules: `temperature` must be 1, reasoning can't be turned off, `tool_choice` can't force a call, and so on. This package adds the following on top of `openai`:
 
@@ -17,7 +18,7 @@ SubQ has no JavaScript SDK of its own. Its docs tell you to use the `openai` pac
 - **Cost estimates** from SubQ's published prices.
 - **A CLI** (`npx subq-toolkit`) for asking about a folder, making decisions, managing files and setting up coding agents.
 
-> **Status: 0.1.0.** The mocked test suite passes. The live suite against the real API has **not** been run yet, so a few behaviours are still the conservative reading of the docs (see [CHANGELOG](./CHANGELOG.md)).
+> **Status: 0.1.0.** The mocked test suite passes, and the live suite ran against the real API on 5 Dec 2026 for about $0.01. Its results set several guards and defaults (see [CHANGELOG](./CHANGELOG.md)).
 
 ## Install
 
@@ -26,6 +27,10 @@ npm i subq-toolkit
 ```
 
 Node 22 or newer (`openai` 7.x needs it). The package also runs on Bun, Deno and edge runtimes; see [Runtimes](#runtimes).
+
+## Want a SubQ chat app on your Mac?
+
+[WLN](https://wln.ai) is a BYOK Mac AI chat app with SubQ Savant built in: you use your own SubQ key, chat with your files, and see the cost of every reply. Read [how WLN uses SubQ Savant](https://wln.ai/blog/subq-savant), or [download WLN](https://wln.ai/download).
 
 ## Try it in 60 seconds
 
@@ -61,6 +66,7 @@ const subq = createSubq(); // reads SUBQ_API_KEY, then SUBQUADRATIC_API_KEY
 | `autoUploadFiles` | `true` | Responses: upload inline files and images through the Files API first. |
 | `uploadInlineDocuments` | `false` | Chat: upload inline PDF and Word files instead of sending them inline (see [Data and privacy](#data-and-privacy)). |
 | `throwOnLength` | `false` | Throw on any Chat `finish_reason: "length"`, not only on empty replies. |
+| `replayReasoningTrace` | `false` | Send SubQ's encrypted reasoning trace (`rt1.…`) back as `reasoning_content` on earlier assistant turns. SubQ accepts it, but in the live test it made no difference to multi-turn answers, so it stays off. |
 | `prices` | bundled, as of 2026-12-05 | Override the price table. |
 | `dangerouslyAllowBrowser` | `false` | See [Runtimes](#runtimes). |
 | `fetch` | global `fetch` | Your own fetch: a proxy, a test mock, or an undici `Agent`. |
@@ -223,7 +229,7 @@ const { choice } = await subq.choose("The app crashes on launch", "Which team?",
 const { score, label } = await subq.score("Production is down", "How urgent?", ["low", "medium", "high"]);
 ```
 
-Requests are checked locally against the chosen model's limits. On `subq-snap-1.3` and `subq-snap-latest` the limits are 1–256 questions, 2–2,500 choice options, 2–10 score levels, 16 images, 4 MiB per image and 8 MiB of images in total. The retired 1.2, 1.1 and preview IDs keep their older, lower limits. Image types are detected from the bytes. Above about 1.6 megapixels you get a warning, because larger images cost more input tokens. Savant model IDs are rejected locally.
+Requests are checked locally against the chosen model's limits. On `subq-snap-1.3` and `subq-snap-latest` the limits are 1–256 questions, 2–2,500 choice options, 2–10 score levels, 16 images, 4 MiB per image and 8 MiB of images in total. The retired `subq-snap-1.2` was live-tested with the same limits except 255 choice options (it refused 256). The retired 1.1 and preview IDs keep their older documented limits: 128 questions, 255 options and 4 images. A `subq-snap-latest` reply names the alias (`"model": "subq-snap-latest"`), not the version it ran on. Image types are detected from the bytes. Above about 1.6 megapixels you get a warning, because larger images cost more input tokens. Savant model IDs are rejected locally.
 
 ### Cost
 
@@ -242,7 +248,7 @@ Prices are SubQ's published prices as of 2026-12-05, in USD per 1M tokens:
 | Savant | 0.10 | 0.20 | 0.01 | 0.50 (reasoning included) |
 | Snap | 0.04 | 0.08 | n/a | 0 |
 
-Token counts before a call are estimates (characters ÷ 4), because SubQ publishes no tokenizer. When images were sent and the usage doesn't split them out, the cost is given as a range with `approximate: true`. Estimates made before a web-search call are a lower bound, because each search round counts the input again.
+Token counts before a call are estimates (characters ÷ 4), because SubQ publishes no tokenizer. On Chat, SubQ reports image tokens in `usage.prompt_tokens_details.multimodal_tokens.image`, and the estimate prices them at the image rate; in the live test a 1×1 PNG cost 184 image tokens on Savant. When images were sent and the usage doesn't split them out, the cost is given as a range with `approximate: true`. Estimates made before a web-search call are a lower bound, because each search round counts the input again.
 
 ## What the guards change
 
@@ -255,14 +261,16 @@ Guards run on every JSON request, including calls made through `subq.openai`. By
 | `temperature_not_1` | `temperature` isn't 1 | removed |
 | `effort_none` | `reasoning_effort: "none"` | set to `"low"` |
 | `reasoning_disabled` | `reasoning: {effort:"none"}` or `{enabled:false}` | `reasoning_effort: "low"` |
-| `max_completion_tokens` | present | renamed to `max_tokens` |
+| `max_completion_tokens` | present | renamed to `max_tokens` (info: SubQ accepts it but documents `max_tokens`, so the reasoning budget stays predictable) |
 | `low_max_tokens` | `max_tokens` < 16,000 | warning only (reasoning shares the budget) |
 | `logprobs` | `logprobs`, `top_logprobs` or `logit_bias` | removed |
 | `audio` | `audio`, or `"audio"` in `modalities` | removed; `modalities: ["text"]` |
 | `web_search_options` | present | removed; use Responses with `web_search_preview` |
 | `legacy_functions` | `functions` / `function_call` | converted to `tools` / `tool_choice` |
-| `tool_choice_forced` | `"required"` or a named function | `"auto"` |
+| `tool_choice_forced` | `"required"` or a named function | `"auto"`; SubQ silently ignores forced tool calls (it answers without calling a tool, and without an error) |
 | `remote_image_url` | an `http(s)` image URL | downloaded and inlined with `fetchRemoteImages`, otherwise **throw** |
+| `image_as_file` | a `file` part whose inline `file_data` is a PNG, JPEG or WebP | sent as an `image_url` part with a base64 data URI (SubQ rejects images as file input on Chat) |
+| `nested_file_part` | a nested `{type:"file", file:{…}}` part that isn't a PDF (by its bytes, type or filename) | flattened to SubQ's shape `{type:"file", filename, file_data \| file_id}` (nested parts work only for PDFs) |
 | `unsupported_part` | audio or video parts, file URLs, or both `file_data` and `file_id` | **throw** |
 | `inline_too_large` | inline data pushes the body over 25 MiB | **throw**; upload the file instead |
 | `inline_document_retained` | inline PDF or Word `file_data` | warning only (SubQ keeps it); with `uploadInlineDocuments` it is uploaded instead |
@@ -272,6 +280,10 @@ Guards run on every JSON request, including calls made through `subq.openai`. By
 | `n_range` | `n` outside 1–8 | **throw** |
 | `wrong_endpoint_model` | a `subq-snap-*` model | **throw**; use `decide()` |
 | `retired_model` | `subq-preview`, `subq-1p2-medium` | **throw**; use `subq-savant-1.4` |
+
+`response_format: { type: "json_object" }` works on Chat and passes through unchanged.
+
+**Images on Chat** go as `image_url` parts with base64 data URIs. An uploaded image's `file_id` can't be used on Chat: SubQ answers 400 `unsupported_file_type` ("is an image, which is not supported as document input"), and the toolkit can't tell from the ID that it is an image. Inline the image as a data URI, or use Responses with `{ type: "input_image", file_id }`.
 
 **Responses**
 
@@ -290,6 +302,8 @@ Guards run on every JSON request, including calls made through `subq.openai`. By
 | `strict_schema` | as Chat, for `text.format` and tools | as Chat |
 | `wrong_endpoint_model` | a `subq-snap-*` model | **throw** |
 | `retired_model` | a shut-down Savant ID | **throw** |
+
+Responses parameters that SubQ doesn't document (`store`, `include`, `parallel_tool_calls`, `top_p`, `truncation`, `user`, `background`, `service_tier`, `prompt_cache_key`, `reasoning.summary` and `text.verbosity`) pass through unchanged; the live test found that SubQ accepts every one of them. `GET` and `DELETE /responses/{id}` don't exist on SubQ (both answer 404 "route not found"), so the toolkit has no `responses.retrieve` or `responses.delete`.
 
 Files uploaded automatically are **not** deleted afterwards, because a conversation may still refer to them. The warning's `to` field lists their IDs (this warning is sent for every call that uploads, not once per client like the others); see [Data and privacy](#data-and-privacy) for how to clean up.
 
@@ -340,7 +354,7 @@ try {
 
 **Concurrency.** Slots follow SubQ's limit pools: `savant` 8, `snap` 80, and `shared` 4 (for the `-latest` aliases and unknown IDs). The Savant pool also caps estimated input tokens in flight at 4.5M. SubQ's limits apply per organisation across all your processes, so if you run several processes, give each one lower numbers.
 
-**Timeouts on Node.** Node's built-in `fetch` gives up after 300 s if response headers haven't arrived, whatever `timeoutMs` says. A non-streaming Savant call with a long reasoning phase can hit that limit. `ask()`, `runTools()` and the CLI always stream, so they aren't affected. For long non-streaming calls, pass a `fetch` that uses an undici `Agent`:
+**Timeouts on Node.** Node's built-in `fetch` gives up after 300 s if response headers haven't arrived, whatever `timeoutMs` says. A non-streaming Savant call with a long reasoning phase can hit that limit, though in the live test a max-effort call answered in about 10 s. `ask()`, `runTools()` and the CLI always stream, so they aren't affected. For long non-streaming calls, pass a `fetch` that uses an undici `Agent`:
 
 ```ts
 import { Agent } from "undici";
@@ -359,7 +373,7 @@ const subq = createSubq({
 | Bun | ESM and CJS. |
 | Deno | `import { createSubq } from "npm:subq-toolkit"`. |
 | Cloudflare Workers, Vercel Edge | The main and `/decisions` entries use no `node:*` modules and no `Buffer`. Without `nodejs_compat` there is no `process.env`, so pass `apiKey` explicitly. |
-| Browsers | Refused by default, because the page would expose your key. `dangerouslyAllowBrowser: true` turns the check off. Whether `api.subq.ai` sends CORS headers hasn't been confirmed yet. |
+| Browsers | Refused by default, because the page would expose your key. `dangerouslyAllowBrowser: true` turns the check off. `api.subq.ai` does answer CORS preflights (`access-control-allow-origin: *` for `authorization` and `content-type`), so a browser technically can call it, which is exactly why the flag exists. |
 
 `subq-toolkit/decisions` works without `openai` and is the smallest entry for edge functions that only need Snap.
 
@@ -414,7 +428,7 @@ The toolkit sends your data only to SubQ, and only when you make a call. It has 
 
 ## Credit
 
-Built by drhema, who also makes WLN (https://wln.ai), a BYOK Mac AI chat with SubQ built in. More about this toolkit: [wln.ai/developers/subq-toolkit](https://wln.ai/developers/subq-toolkit).
+Developed by WLN (https://wln.ai) — drhema. WLN is a BYOK Mac AI chat app with SubQ built in. More about this toolkit: [wln.ai/developers/subq-toolkit](https://wln.ai/developers/subq-toolkit).
 
 ## Licence and trademark
 

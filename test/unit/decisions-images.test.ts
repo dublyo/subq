@@ -251,12 +251,13 @@ describe("image limits, warnings and cost", () => {
     expect(sent).toHaveLength(0);
   });
 
-  it("allows 16 images on 1.3 but only 4 on 1.2", async () => {
+  it("allows 16 images on 1.3 and 1.2 (live-tested), but only 4 on 1.1", async () => {
     const sixteen = Array.from({ length: 16 }, () => png(4, 4));
     expect((await send(sixteen)).err).toBeUndefined();
-    const old = await send(sixteen.slice(0, 5), { model: "subq-snap-1.2" });
+    expect((await send(sixteen, { model: "subq-snap-1.2" })).err).toBeUndefined();
+    const old = await send(sixteen.slice(0, 5), { model: "subq-snap-1.1" });
     expect(old.err).toBeInstanceOf(SubqValidationError);
-    expect((await send(sixteen.slice(0, 4), { model: "subq-snap-1.2" })).err).toBeUndefined();
+    expect((await send(sixteen.slice(0, 4), { model: "subq-snap-1.1" })).err).toBeUndefined();
   });
 
   it("warns once above about 1.6 megapixels, reading the size from the header", async () => {

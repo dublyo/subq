@@ -208,8 +208,19 @@ describe("validation per model", () => {
     }
   });
 
-  it("1.2, 1.1 and preview keep the old limits: 128 questions, 255 options, 4 images", async () => {
-    for (const model of ["subq-snap-1.2", "subq-snap-1.1", "subq-snap-preview"]) {
+  it("1.2 (live-tested 2026-12-05): 1.3's limits except 255 choice options", async () => {
+    const model = "subq-snap-1.2";
+    expect((await rejects(model, { questions: many(256) })).err).toBeUndefined();
+    expect((await rejects(model, { questions: many(257) })).err).toBeInstanceOf(SubqValidationError);
+    expect((await rejects(model, { questions: { c: q.choice("?", options(255)) } })).err).toBeUndefined();
+    const over = await rejects(model, { questions: { c: q.choice("?", options(256)) } });
+    expect(over.err).toBeInstanceOf(SubqValidationError);
+    expect(over.sent).toBe(0);
+    expect((await rejects(model, { images: new Array(17).fill(new Uint8Array(1)) })).err).toBeInstanceOf(SubqValidationError);
+  });
+
+  it("1.1 and preview keep the old limits: 128 questions, 255 options, 4 images", async () => {
+    for (const model of ["subq-snap-1.1", "subq-snap-preview"]) {
       expect((await rejects(model, { questions: many(128) })).err).toBeUndefined();
       const tooMany = await rejects(model, { questions: many(129) });
       expect(tooMany.err).toBeInstanceOf(SubqValidationError);

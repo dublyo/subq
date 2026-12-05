@@ -57,13 +57,18 @@ export function checkModel(model: unknown, opts: { validate: boolean; warn: Warn
     opts.warn({
       code: "retired_model",
       message:
-        `${model} was retired on ${info.retiredOn} and is routed to ${info.replacement}. It keeps the older limits ` +
-        "(4 images, 128 questions, 255 options per choice), and answers may differ; switch to subq-snap-1.3 for the higher limits.",
+        `${model} was retired on ${info.retiredOn} and is routed to ${info.replacement}. It keeps lower limits ` +
+        `(${describeLimits(info.snapLimits ?? SNAP_LIMITS_1_3)}), and answers may differ; switch to subq-snap-1.3 for the higher limits.`,
       param: "model",
       from: model,
       to: info.replacement,
     });
   }
+}
+
+/** "16 images, 256 questions, 255 options per choice" for the retired-model warning. */
+function describeLimits(l: SnapLimits): string {
+  return `${l.maxImages} images, ${l.maxQuestions} questions, ${l.maxChoiceOptions} options per choice`;
 }
 
 /** `state` must be text, an object or an array. */

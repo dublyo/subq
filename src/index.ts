@@ -57,6 +57,7 @@ export {
   SNAP_CONTEXT,
   SAVANT_EFFORTS,
   SNAP_LIMITS_1_3,
+  SNAP_LIMITS_1_2,
   SNAP_LIMITS_OLD,
 } from "./models";
 export type { ModelInfo, ModelKind, ModelStatus, LimitPool, SnapLimits, RateLimits, ModelCheck } from "./models";

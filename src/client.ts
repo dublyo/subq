@@ -84,7 +84,10 @@ export interface CreateSubqOptions {
   uploadInlineDocuments?: boolean;
   /** Default false: any Chat `finish_reason: "length"` throws SubqTruncatedError (SPEC §6.3). */
   throwOnLength?: boolean;
-  /** Default false: send encrypted reasoning traces back as `reasoning_content` (SPEC §5.7). */
+  /**
+   * Default false: send encrypted reasoning traces back as `reasoning_content` (SPEC §5.7).
+   * Live-tested 2026-12-05: SubQ accepts the replay (200) but it showed no multi-turn memory benefit.
+   */
   replayReasoningTrace?: boolean;
   /** Override the bundled prices. */
   prices?: Partial<PriceTable>;

@@ -69,7 +69,7 @@ describe("main: help, version, dispatch", () => {
     expect(await main(["--help"], h.io)).toBe(0);
     expect(h.out()).toContain(HELP_FOOTER);
     expect(HELP_FOOTER).toBe(
-      "subq-toolkit by drhema · unofficial, not affiliated with Subquadratic · made alongside WLN, a BYOK Mac AI chat with SubQ built in: https://wln.ai",
+      "subq-toolkit by WLN (https://wln.ai) · developed by drhema · unofficial, not affiliated with Subquadratic · want a full SubQ chat app for Mac? https://wln.ai",
     );
     expect(h.out().trimEnd().endsWith(HELP_FOOTER)).toBe(true);
   });

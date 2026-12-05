@@ -118,7 +118,8 @@ export class ReasoningTraceFilter {
 /**
  * For `replayReasoningTrace: true`: copy an encrypted trace on earlier assistant messages
  * into `reasoning_content`, which is what `@ai-sdk/subquadratic` sends back. Messages are
- * copied, never mutated. Readable `reasoning` text is left untouched.
+ * copied, never mutated. Readable `reasoning` text is left untouched. Off by default: the
+ * live test (2026-12-05) showed SubQ accepts the replay (200) but gave no memory benefit.
  */
 export function applyReasoningReplay<T>(messages: T[]): T[] {
   return messages.map((m) => {

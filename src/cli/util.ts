@@ -35,7 +35,7 @@ export type ExitCode = (typeof EXIT)[keyof typeof EXIT];
 
 /** The only place the credit appears in normal use (SPEC §9). Verbatim. */
 export const HELP_FOOTER =
-  "subq-toolkit by drhema · unofficial, not affiliated with Subquadratic · made alongside WLN, a BYOK Mac AI chat with SubQ built in: https://wln.ai";
+  "subq-toolkit by WLN (https://wln.ai) · developed by drhema · unofficial, not affiliated with Subquadratic · want a full SubQ chat app for Mac? https://wln.ai";
 
 export const KEY_URL = "https://console.subq.ai/api-keys";
 

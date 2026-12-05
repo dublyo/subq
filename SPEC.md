@@ -1,6 +1,6 @@
 # subq-toolkit — Specification
 
-**Status:** draft 2, 5 Dec 2026. Draft 1 was fact-checked against the SubQ docs and design-reviewed against `openai` 7.71.0, and every finding is fixed here. Nothing is built, pushed or published yet.
+**Status:** draft 2, 5 Dec 2026. Draft 1 was fact-checked against the SubQ docs and design-reviewed against `openai` 7.71.0, and every finding is fixed here. The live suite ran on 5 Dec 2026 and its results are folded in (§10.2). Nothing is pushed or published yet.
 **Owner:** drhema (npm user `drhema`). Repo: `github.com/dublyo/subq`.
 **Source of truth for API facts:** `research/subq-docs-2026-12-05.txt`, a dated copy of https://docs.subq.ai/llms-full.txt. "doc Lnnn" below means a line in that file. The audits are `research/audit-*.md`. **`research/` is private and is never pushed.**
 
@@ -71,6 +71,7 @@ This file is the source of truth for the package. If the code and this spec disa
 | version | `0.1.0` first, then `1.0.0` after the owner tests it |
 | license | MIT |
 | author | `{ "name": "drhema", "url": "https://wln.ai" }` |
+| contributors | `[{ "name": "WLN", "url": "https://wln.ai" }]`: the toolkit is developed by WLN (owner request, 5 Dec 2026) |
 | homepage | `https://wln.ai/developers/subq-toolkit` once the page is live; until then `https://github.com/dublyo/subq#readme` |
 | repository | `{ "type": "git", "url": "git+https://github.com/dublyo/subq.git" }` |
 | bugs | `https://github.com/dublyo/subq/issues` |
@@ -114,7 +115,7 @@ The CLI has no `exports` entry and is reached only through `bin`.
   - `/files` (upload, list, retrieve, delete)
   - `GET /models`
   - `POST /systemone` (Decisions)
-  - `GET` and `DELETE /responses/{id}` are **not documented** (see §10.2).
+  - `GET` and `DELETE /responses/{id}` are **not documented and don't exist**: both answer 404 "route not found" (live test, §10.2).
 - **Request ID:** in the `x-request-id` header; the Files API sends none.
 - **Retry headers:** no `Retry-After` and no `x-ratelimit-*` headers.
 
@@ -125,8 +126,8 @@ The CLI has no `exports` entry and is reached only through `bin`.
 | `subq-savant-1.4` | text in and out, image in, always reasons | 4,000,000, input and output combined | Chat, Responses | Preview; **default** |
 | `subq-savant-latest` | alias | same | same | allowed; counts in the **shared** limit pool |
 | `subq-snap-1.3` | decisions; text and image in | 393,216 (384K) | Decisions | **default** |
-| `subq-snap-latest` | alias | same | Decisions | allowed; shared pool |
-| `subq-snap-1.2` | retired 4 Dec 2026, routed to 1.3 | | Decisions | warn. It keeps the **old limits** until the live test shows otherwise (doc L411–414 vs L4113–4116) |
+| `subq-snap-latest` | alias | same | Decisions | allowed; shared pool. Replies echo `"model": "subq-snap-latest"`, not the version (live test) |
+| `subq-snap-1.2` | retired 4 Dec 2026, routed to 1.3 | | Decisions | warn. Its own limits, `SNAP_LIMITS_1_2`: 1.3's limits except **255** choice options (live test: 5 images and 129 questions accepted, 255 options accepted, 256 rejected with 400 `validation_error`; 1.3 accepted 256). The docs disagreed (doc L411–414 vs L4113–4116) |
 | `subq-snap-1.1`, `subq-snap-preview` | retired 11 Nov 2026, routed to 1.3; keep the old limits of 4 images, 128 questions and 255 options | | Decisions | warn |
 | `subq-preview`, `subq-1p2-medium` | shut down 25 Nov 2026; return an error | | | local error, with a hint to use `subq-savant-1.4` |
 
@@ -161,12 +162,15 @@ The CLI has no `exports` entry and is reached only through `bin`.
   - `audio`, or `modalities` containing `"audio"`;
   - `web_search_options`;
   - `functions` and `function_call`.
-- **`tool_choice`** accepts only `"auto"` or `"none"`.
-- **Use `max_tokens`, not `max_completion_tokens`.** The cap includes reasoning. The docs recommend more than 16,000 **or omitting it**; omitted, the reply can use all the remaining context.
+- **`tool_choice`** accepts only `"auto"` or `"none"`. Live test: `"required"` on Chat returns 200 with `finish_reason: "stop"` and **no tool call**, so SubQ silently ignores forced calls.
+- **Use `max_tokens`, not `max_completion_tokens`.** Live test: Chat accepts `max_completion_tokens` (200), but the docs only describe `max_tokens`. The cap includes reasoning. The docs recommend more than 16,000 **or omitting it**; omitted, the reply can use all the remaining context.
 - **On Responses, `max_output_tokens` must be at least 16.**
 - **Chat content:**
   - Images only as base64 data URIs; an `http(s)` URL returns 400.
   - File parts take exactly one of `file_data` or `file_id`.
+  - Live test: the nested OpenAI shape `{type:"file", file:{file_id}}` works **only for PDFs** (a `.txt` returns 400 `unsupported_file_type` "Nested file parts support only PDF files"). The flat SubQ shape `{type:"file", filename?, file_data|file_id}` works for other documents.
+  - Live test: a file part pointing at an uploaded **image** returns 400 `unsupported_file_type` ("is an image, which is not supported as document input"). Images on Chat must be `image_url` parts with base64 data URIs; on Responses, `input_image` with a `file_id` works.
+  - Live test: `response_format: {type:"json_object"}` works, and `stream_options.include_usage` sends a usage chunk before `[DONE]`.
   - No file URLs, audio or video parts.
   - Inline data is capped at 25 MiB per request (about 18 MiB of file bytes).
   - **Inline PDF and Word data on Chat is stored, and the API can't delete it.** Under zero data retention (ZDR) it returns 400 `document_source_unsupported`.
@@ -278,7 +282,7 @@ const subq = createSubq({
   - `subq.models.check()`: compares the live list with the bundled table (§5.6).
 - **Snap:** `subq.decide(request)` (§5.4), plus the shortcuts `subq.yesNo()`, `subq.choose()` and `subq.score()`.
 - **One-liner:** `subq.ask(prompt, opts?)` (§5.3).
-- **Undocumented Responses calls:** `subq.responses.retrieve(id)` and `.delete(id)` ship **only if** the live test confirms the endpoints (§10.2).
+- **Undocumented Responses calls:** `subq.responses.retrieve(id)` and `.delete(id)` are **not shipped**: the live test found both endpoints answer 404 "route not found" (§10.2).
 
 ### 5.2 SubQ fields in the types
 Exported interfaces extend the OpenAI types; nothing global is patched.
@@ -341,16 +345,18 @@ res.usage; res.cost; res.requestId
 
 **Local validation** is keyed by model ID; `validate: false` skips it.
 
-| Limit | 1.3 and `subq-snap-latest` | 1.2, 1.1 and `preview` |
-|---|---|---|
-| questions | 1–256 | 1–128 |
-| question name length | ≤ 100 characters | ≤ 100 characters |
-| choice options | 2–2,500 | 2–255 |
-| score levels | 2–10 | 2–10 |
-| images | ≤ 16 | ≤ 4 |
-| size of each image (decoded) | ≤ 4 MiB | ≤ 4 MiB |
-| all images together (decoded) | ≤ 8 MiB | ≤ 8 MiB |
-| request body | ≤ 13 MiB | ≤ 13 MiB |
+| Limit | 1.3 and `subq-snap-latest` | 1.2 (live-tested 5 Dec 2026) | 1.1 and `preview` (documented, untested) |
+|---|---|---|---|
+| questions | 1–256 | 1–256 | 1–128 |
+| question name length | ≤ 100 characters | ≤ 100 characters | ≤ 100 characters |
+| choice options | 2–2,500 | **2–255** | 2–255 |
+| score levels | 2–10 | 2–10 | 2–10 |
+| images | ≤ 16 | ≤ 16 | ≤ 4 |
+| size of each image (decoded) | ≤ 4 MiB | ≤ 4 MiB | ≤ 4 MiB |
+| all images together (decoded) | ≤ 8 MiB | ≤ 8 MiB | ≤ 8 MiB |
+| request body | ≤ 13 MiB | ≤ 13 MiB | ≤ 13 MiB |
+
+The 1.2 column was live-tested for images (5), questions (129) and options (255 accepted, 256 rejected); its other limits are assumed to be 1.3's.
 
 - **Criteria:** `noul` criteria are optional and use the keys `"true"` and `"false"`. `choice` needs a `criteria` object. `score` needs a `criteria` array of levels.
 - **Model:** a `subq-savant-*` model is rejected locally, naming the right endpoint.
@@ -379,7 +385,8 @@ res.usage; res.cost; res.requestId
 ### 5.7 Encrypted reasoning trace (decided by the live test)
 - SubQ sometimes returns reasoning as an opaque token matching `^rt\d+\.\d+\.[A-Za-z0-9+/=]+$`, and it can be split across stream deltas. The docs don't mention it.
 - **Default:** the raw value stays on the message. `reasoningText()` and `ask()` leave it out, and stream helpers buffer it so a half-token never reaches the user.
-- **`replayReasoningTrace: true`** sends it back as `reasoning_content` on earlier assistant messages, which is what `@ai-sdk/subquadratic` does. This becomes the default only if the live test shows better multi-turn answers and no errors.
+- **`replayReasoningTrace: true`** sends it back as `reasoning_content` on earlier assistant messages, which is what `@ai-sdk/subquadratic` does.
+- **Live test (5 Dec 2026):** the `rt1.` trace is returned, and replaying it is accepted (200), but it showed **no memory benefit**: asked which fruit it had picked, the model said it couldn't know. So **`replayReasoningTrace` stays `false` by default.**
 
 ---
 
@@ -399,14 +406,16 @@ res.usage; res.cost; res.requestId
 | `temperature_not_1` | `temperature` set to anything but 1 | remove it |
 | `effort_none` | `reasoning_effort: "none"` | `"low"` |
 | `reasoning_disabled` | `reasoning: {effort:"none"}` or `{enabled:false}` | `reasoning_effort: "low"`, remove `reasoning` |
-| `max_completion_tokens` | present | rename to `max_tokens` (a no-op if the live test shows SubQ honours it) |
+| `max_completion_tokens` | present | rename to `max_tokens`, **info level**: "SubQ accepts it but documents max_tokens; renamed so the reasoning budget is predictable" (live test: accepted) |
 | `low_max_tokens` | `max_tokens` < 16,000 | **warn only** (reasoning shares this budget) |
 | `logprobs` | `logprobs: true`, `top_logprobs` > 0, or a non-empty `logit_bias` | remove them |
 | `audio` | `audio`, or `modalities` containing `"audio"` | remove `audio`; set `modalities: ["text"]` |
 | `web_search_options` | present | remove it; the warning points to Responses with `web_search_preview` or `ask({ webSearch: true })` |
 | `legacy_functions` | `functions` / `function_call` | convert to `tools` / `tool_choice` |
-| `tool_choice_forced` | `"required"` or a named function | `"auto"`; the warning says forcing a call isn't supported |
+| `tool_choice_forced` | `"required"` or a named function | `"auto"`; on Chat the warning says SubQ silently ignores forced tool calls (live test: 200, no tool call) |
 | `remote_image_url` | an `image_url` with an `http(s)` URL | with `fetchRemoteImages`, download it (https only, 10 s timeout, max 20 MiB, `image/*` content type) and inline it as a data URI; otherwise throw `SubqGuardError` with a hint to turn the option on |
+| `image_as_file` | a `file` part (nested or flat) whose inline `file_data` bytes are PNG, JPEG or WebP | convert to an `image_url` part with a base64 data URI (live test: images as file input return 400 `unsupported_file_type`) |
+| `nested_file_part` | a nested `{type:"file", file:{file_data\|file_id}}` part known not to be a PDF (sniffed `file_data` bytes, declared type, or filename) | flatten to the SubQ shape `{type:"file", filename, file_data\|file_id}` (live test: nested parts work only for PDFs). A nested `file_id` with no filename can't be checked and is left as sent |
 | `unsupported_part` | `input_audio` or video parts, a file part with a URL, or one with both `file_data` and `file_id` | throw |
 | `inline_too_large` | inline data would push the body over 25 MiB | throw, suggesting a Files API upload |
 | `inline_document_retained` | a file part with `file_data` that is PDF or Word | **warn only**: SubQ keeps it and the API can't delete it. With `uploadInlineDocuments: true` it is uploaded through the Files API instead |
@@ -442,7 +451,7 @@ res.usage; res.cost; res.requestId
 - In strict mode, or with `autoUploadFiles: false`, it throws `SubqGuardError`.
 - Uploaded files are **not** deleted afterwards, because conversations may refer to them. The warning's `to` lists the new file IDs, and the README says how to clean up.
 
-**Responses parameters SubQ doesn't document** (`store`, `include`, `parallel_tool_calls`, `top_p`, `truncation`, `user`, `background`, `service_tier`, `prompt_cache_key`, `reasoning.summary`, `text.verbosity`) pass through for now. The live suite decides, for each one, whether it gets a guard before 1.0.
+**Responses parameters SubQ doesn't document** (`store`, `include`, `parallel_tool_calls`, `top_p`, `truncation`, `user`, `background`, `service_tier`, `prompt_cache_key`, `reasoning.summary`, `text.verbosity`) pass through. The live suite (5 Dec 2026) found that SubQ **accepts every one of them** (200), so none gets a guard. Whether each one has an effect wasn't tested.
 
 ### 6.3 Always on (not guards; `strict` doesn't change them)
 - **`SubqTruncatedError`** (it carries `.partial`, `.usage` and `.hint`: "raise max_tokens above 16,000 or lower the effort") is raised when:
@@ -548,7 +557,7 @@ Every class extends `SubqError { status?, code?, type?, param?, requestId?, endp
 - `openai` stops its own timer once response headers arrive, and it doesn't time stream bodies at all.
 - Node's built-in fetch has a fixed 300 s headers timeout, which only the `undici` package can raise.
 - So `ask()`, `runTools()` and the CLI always stream internally; the stream sends its headers quickly, and `streamIdleTimeoutMs` takes over from there.
-- A plain non-streaming call on Node can fail after 300 s no matter what `timeoutMs` says. The README says so, and shows how to pass `fetch` with an undici `Agent({ headersTimeout })`.
+- A plain non-streaming call on Node can fail after 300 s no matter what `timeoutMs` says. The README says so ("can", not "often": in the live test a max-effort non-streaming call sent its headers after 9.9 s), and shows how to pass `fetch` with an undici `Agent({ headersTimeout })`.
 
 ---
 
@@ -588,7 +597,7 @@ Every class extends `SubqError { status?, code?, type?, param?, requestId?, endp
   | 6 | Reply truncated |
   | 7 | Stream ended early |
 
-- **The `--help` footer** is the only place the credit appears in normal use: `subq-toolkit by drhema · unofficial, not affiliated with Subquadratic · made alongside WLN, a BYOK Mac AI chat with SubQ built in: https://wln.ai`
+- **The `--help` footer** is the only place the credit appears in normal use: `subq-toolkit by WLN (https://wln.ai) · developed by drhema · unofficial, not affiliated with Subquadratic · want a full SubQ chat app for Mac? https://wln.ai` (changed 5 Dec 2026 at the owner's request: the toolkit is developed by WLN)
 - **Output:** `node:util` `parseArgs`, no extra CLI dependencies. Colour only on a TTY, and only when `NO_COLOR` is not set.
 - **Remote images:** the CLI turns `fetchRemoteImages` on.
 
@@ -690,6 +699,25 @@ Every class extends `SubqError { status?, code?, type?, param?, requestId?, endp
 14. Does `api.subq.ai` send CORS headers?
 15. A Snap 1.3 smoke test: one `noul`, one `choice` and one `score` question with one image. Do the answers match the types?
 
+**Suite behaviour:** a free `GET /models` runs first, without retries. If it can't reach SubQ at all (sandbox, DNS, offline), the whole suite stops with one clear message, spends nothing and writes no results file, instead of recording a connection failure per test. Raw calls send `content-type` only with a body. The key is never written.
+
+**Results (5 Dec 2026, about $0.01 in total; full log in `research/live-results-2026-12-05.md`):**
+1. **`max_completion_tokens`:** accepted on Chat (200). Decision: keep the rename to `max_tokens`, at info level, so the reasoning budget is predictable.
+2. **`tool_choice: "required"`:** 200, `finish_reason: "stop"`, no tool call; SubQ silently ignores it. Decision: keep the guard (send `"auto"`), and the Chat warning says so.
+3. **`response_format: {type:"json_object"}`:** works on Chat. Decision: no guard touches it; a unit test checks that.
+4. **`stream_options.include_usage`:** works on Chat; the stream ends with `[DONE]`.
+5. **Chat file parts:** nested `{file:{file_id}}` for a `.txt` → 400 `unsupported_file_type` ("Nested file parts support only PDF files"); flat `{type:"file", file_id}` for a `.txt` works; a file part pointing at an uploaded image → 400 `unsupported_file_type`. Decision: new guards `nested_file_part` (flatten a nested non-PDF part) and `image_as_file` (inline PNG/JPEG/WebP file data becomes an `image_url` data URI); the README says uploaded image `file_id`s can't be used on Chat.
+6. **`rt1.` trace replay:** the trace is returned; replaying it is accepted (200) but gave no memory benefit. Decision: `replayReasoningTrace` stays `false` (§5.7).
+7. **Undocumented Responses parameters:** all eleven accepted (200). Decision: keep passing them through (§6.2).
+8. **`GET` / `DELETE /responses/{id}`:** both 404 "route not found". Decision: `responses.retrieve` and `.delete` are not shipped.
+9. **Savant image cost:** a 1×1 PNG cost 184 image tokens, reported in `usage.prompt_tokens_details.multimodal_tokens.image` on Chat. Noted in the README's cost section.
+10. **`subq-snap-latest`:** replies echo `"model": "subq-snap-latest"` (the alias).
+11. **`subq-snap-1.2`:** 5 images accepted, 129 questions accepted, 255 options accepted, 256 options rejected (400 `validation_error`); 1.3 accepts 256. Decision: `SNAP_LIMITS_1_2` (1.3's limits, 255 options); 1.1 and preview stay on `SNAP_LIMITS_OLD`, untested (§4.2, §5.4).
+12. **Header time:** a max-effort non-streaming call sent headers after 9.9 s. Decision: keep streaming internally; the README says the 300 s limit "can" be hit, not that it is common.
+13. **504 billing:** not settled; it can't be triggered on purpose.
+14. **CORS:** preflight answers `access-control-allow-origin: *` for `authorization,content-type`. Decision: keep `dangerouslyAllowBrowser` (the risk is key exposure); the README says browsers technically can call the API, which is why the flag exists.
+15. **Snap 1.3 smoke:** `noul`, `choice` and `score` answers matched their types.
+
 ---
 
 ## 11. Release
@@ -743,7 +771,8 @@ Every class extends `SubqError { status?, code?, type?, param?, requestId?, endp
 
 ### 12.2 README structure
 1. **Title and badges:** npm version, provenance, licence, CI.
-2. **Description:** one line, then **"Unofficial, not affiliated with Subquadratic (SubQ)."**
+2. **Description:** one line, then **"Unofficial, not affiliated with Subquadratic (SubQ)."**, then "Developed by [WLN](https://wln.ai) (drhema)."
+   - After Install: a short "Want a SubQ chat app on your Mac?" section: WLN is a BYOK Mac AI chat app with SubQ Savant built in (your own key, chats with files, costs shown per reply), linking `https://wln.ai`, `https://wln.ai/blog/subq-savant` and `https://wln.ai/download`. Factual only; no comparisons.
 3. **Install:** `npm i subq-toolkit`.
 4. **A 60-second start:** `npx subq-toolkit ask "What does this project do?" .`
 5. **Library examples:** `createSubq`, `ask`, existing OpenAI code with guards, streaming, Responses with web search, files, conversations, `decide` and its shortcuts, cost.
@@ -752,7 +781,7 @@ Every class extends `SubqError { status?, code?, type?, param?, requestId?, endp
 8. **Runtimes:** including the edge notes and the browser flag.
 9. **CLI reference.**
 10. **Data and privacy:** the points in §4.5, linking to SubQ's own pages. Include how to delete the files the toolkit uploaded for you (`files rm`, `deleteAll`).
-11. **Credit:** "Built by drhema, who also makes WLN (https://wln.ai), a BYOK Mac AI chat with SubQ built in." It links to `wln.ai/developers/subq-toolkit`.
+11. **Credit:** "Developed by WLN (https://wln.ai) — drhema. WLN is a BYOK Mac AI chat app with SubQ built in." It links to `wln.ai/developers/subq-toolkit`.
 12. **Licence and trademark:** MIT, plus "SubQ, SubQ Savant and SubQ Snap are trademarks of Subquadratic. This project is independent and unofficial."
 
 ### 12.3 Brand rules

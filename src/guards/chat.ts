@@ -2,7 +2,7 @@
 // Works on the guards' own deep copy of the request body.
 
 import { isShutdownModel, isSnapModel, MODELS } from "../models";
-import { bytesToBase64 } from "../util/base64";
+import { bytesToBase64, sniffDocumentType, sniffImageType } from "../util/base64";
 import {
   CHAT_INLINE_BODY_LIMIT,
   decodeInline,
@@ -53,14 +53,20 @@ export function guardModel(guard: Guard, body: Json): void {
   }
 }
 
-/** `tool_choice_forced` (shared with Responses): forcing a call isn't supported, use "auto". */
+/**
+ * `tool_choice_forced` (shared with Responses): forcing a call isn't supported, use "auto".
+ * Live-tested on Chat 2026-12-05: "required" returns 200, finish "stop" and no tool call.
+ */
 export function guardToolChoice(guard: Guard, body: Json): void {
   const tc = body.tool_choice;
   if (tc === undefined || tc === null || tc === "auto" || tc === "none") return;
   if (tc === "required" || isObject(tc)) {
     guard.fix({
       code: "tool_choice_forced",
-      message: 'SubQ does not support forcing a tool call (tool_choice "required" or a named function); sent tool_choice "auto" instead, so the model decides.',
+      message:
+        guard.endpoint === "chat"
+          ? 'SubQ silently ignores forced tool calls (tool_choice "required" or a named function): it answers without calling a tool and without an error. Sent tool_choice "auto" instead, so the model decides; check the reply for tool calls yourself.'
+          : 'SubQ does not support forcing a tool call (tool_choice "required" or a named function); sent tool_choice "auto" instead, so the model decides.',
       param: "tool_choice",
       from: tc,
       to: "auto",
@@ -189,7 +195,10 @@ function guardEffort(guard: Guard, body: Json): void {
   }
 }
 
-/** `max_completion_tokens`: SubQ documents max_tokens; rename. */
+/**
+ * `max_completion_tokens` (info level): live-tested 2026-12-05, SubQ accepts it, but it
+ * documents max_tokens (which includes reasoning), so it is renamed to keep the budget predictable.
+ */
 function guardMaxCompletionTokens(guard: Guard, body: Json): void {
   if (!("max_completion_tokens" in body)) return;
   const v = body.max_completion_tokens;
@@ -201,11 +210,12 @@ function guardMaxCompletionTokens(guard: Guard, body: Json): void {
   guard.fix({
     code: "max_completion_tokens",
     message: hasMax
-      ? "SubQ uses max_tokens, not max_completion_tokens; both were set, so max_completion_tokens was dropped."
-      : "SubQ uses max_tokens, not max_completion_tokens; renamed it.",
+      ? "max_completion_tokens: SubQ accepts it but documents max_tokens; both were set, so max_completion_tokens was dropped and max_tokens kept, so the reasoning budget is predictable."
+      : "max_completion_tokens: SubQ accepts it but documents max_tokens; renamed so the reasoning budget is predictable.",
     param: "max_completion_tokens",
     from: v,
     to: hasMax ? body.max_tokens : v,
+    level: "info",
   });
   delete body.max_completion_tokens;
   if (!hasMax && v !== null) body.max_tokens = v;
@@ -339,6 +349,13 @@ async function guardChatContent(guard: Guard, body: Json): Promise<ChatGuardInfo
     }
   }
 
+  // Pass 1b (sync): reshape file parts SubQ would reject (live-tested 2026-12-05).
+  for (const { part, param } of parts) {
+    if (part.type !== "file") continue;
+    if (guardImageAsFile(guard, part, param)) continue;
+    guardNestedFilePart(guard, part, param);
+  }
+
   // Pass 2 (async): remote images and inline documents.
   for (const { part, param } of parts) {
     if (part.type === "image_url") {
@@ -377,6 +394,72 @@ async function guardChatContent(guard: Guard, body: Json): Promise<ChatGuardInfo
   }
 
   return { imagesSent: parts.some(({ part }) => part.type === "image_url"), uploadedFileIds };
+}
+
+/**
+ * `image_as_file`: a file part whose inline bytes are PNG, JPEG or WebP. SubQ Chat rejects
+ * images sent as document input (400 unsupported_file_type, live-tested 2026-12-05), so the
+ * part becomes an `image_url` part with a base64 data URI. Returns true when it converted.
+ * (An uploaded image's file_id can't be checked locally; it is rejected the same way.)
+ */
+function guardImageAsFile(guard: Guard, part: Json, param: string): boolean {
+  const f = fileFields(part);
+  if (typeof f.file_data !== "string" || f.file_data.length === 0) return false;
+  const inline = readInline(f.file_data);
+  if (!inline) return false;
+  const mediaType = sniffImageType(headBytes(inline.base64));
+  if (!mediaType) return false;
+  guard.fix({
+    code: "image_as_file",
+    message:
+      "SubQ Chat does not accept images as file parts (400 unsupported_file_type); sent it as an image_url part with a base64 data URI instead.",
+    param,
+    from: "file",
+    to: "image_url",
+  });
+  for (const key of Object.keys(part)) delete part[key];
+  part.type = "image_url";
+  part.image_url = { url: `data:${mediaType};base64,${inline.base64}` };
+  return true;
+}
+
+/**
+ * `nested_file_part`: the OpenAI-style nested `{type:"file", file:{...}}` part works on SubQ
+ * Chat only for PDFs (400 unsupported_file_type "Nested file parts support only PDF files",
+ * live-tested 2026-12-05). The flat SubQ shape `{type:"file", filename, file_data|file_id}`
+ * works for other documents, so a nested part known not to be a PDF is flattened. A nested
+ * `file_id` with no filename can't be checked locally and is left as sent.
+ */
+function guardNestedFilePart(guard: Guard, part: Json, param: string): void {
+  if (!isObject(part.file)) return;
+  const f = part.file;
+  const filename = typeof f.filename === "string" ? f.filename : undefined;
+  if (!isNonPdf(f, filename)) return;
+  guard.fix({
+    code: "nested_file_part",
+    message:
+      'SubQ Chat accepts nested {type:"file", file:{...}} parts only for PDFs; flattened it to the SubQ shape {type:"file", filename, file_data|file_id}, which works for other documents.',
+    param,
+    from: "nested",
+    to: "flat",
+  });
+  delete part.file;
+  for (const [k, v] of Object.entries(f)) part[k] = v;
+}
+
+/** True only when the part is known not to be a PDF (from the bytes, declared type or filename). */
+function isNonPdf(f: Json, filename: string | undefined): boolean {
+  const isPdfName = filename !== undefined && /\.pdf$/i.test(filename);
+  if (typeof f.file_data === "string" && f.file_data.length > 0) {
+    const inline = readInline(f.file_data);
+    if (!inline) return false;
+    if (sniffDocumentType(headBytes(inline.base64)) === "application/pdf") return false;
+    const declared = (typeof f.mime_type === "string" ? f.mime_type : inline.declaredType)?.toLowerCase();
+    if (declared === "application/pdf") return false;
+    return !isPdfName;
+  }
+  if (typeof f.file_id === "string" && f.file_id.length > 0) return filename !== undefined && !isPdfName;
+  return false;
 }
 
 function imageUrlOf(part: Json): unknown {

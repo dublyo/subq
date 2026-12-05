@@ -11,10 +11,12 @@ import {
   estimateCost,
   estimateRequestCost,
   q,
+  SubqConnectionError,
+  SubqTimeoutError,
   type CostEstimate,
   type SubqClient,
 } from "../../src/index";
-import { HDR_POOL, HDR_SKIP_GUARDS } from "../../src/types";
+import { HDR_MAX_RETRIES, HDR_POOL, HDR_SKIP_GUARDS } from "../../src/types";
 
 const LIVE = process.env.SUBQ_LIVE === "1";
 const KEY = process.env.SUBQ_API_KEY ?? "";
@@ -44,6 +46,24 @@ class SpendTracker {
 
 const tracker = new SpendTracker(CAP_USD);
 const results: Array<{ q: string; outcome: string; costUsd: number }> = [];
+/** Set when the first call can't reach SubQ at all (sandbox, DNS, offline): every test stops. */
+let aborted: string | undefined;
+
+/** A failure to reach the API at all, not an API answer. */
+function isConnectionFailure(err: unknown): boolean {
+  if (err instanceof SubqConnectionError || err instanceof SubqTimeoutError) return true;
+  const e = err as { name?: string; message?: string; cause?: { code?: string } };
+  return e?.name === "TypeError" && /fetch failed/i.test(e.message ?? "");
+}
+
+function abortMessage(err: unknown): string {
+  const msg = redact((err as Error)?.message ?? String(err));
+  return (
+    `Live suite aborted: the first call could not reach ${process.env.SUBQ_BASE_URL ?? "https://api.subq.ai/v1"} (${msg}). ` +
+    "This is a network problem (a sandbox, DNS or no connection), not a SubQ answer. Nothing was spent and no results file was written. " +
+    "Run it from a normal terminal with network access."
+  );
+}
 
 function redact(s: string): string {
   return KEY ? s.split(KEY).join("[key]") : s;
@@ -59,6 +79,7 @@ function record(question: string, outcome: unknown, costUsd = 0) {
  * `fn` returns what to record and the real cost, if known.
  */
 async function spend(question: string, estUsd: number, fn: () => Promise<{ outcome: unknown; cost?: CostEstimate | null }>) {
+  if (aborted) throw new Error(aborted);
   if (!tracker.reserve(estUsd)) {
     record(question, `SKIPPED: would pass the $${CAP_USD.toFixed(2)} cap (spent ${tracker.spent.toFixed(4)}, needs up to ${estUsd.toFixed(4)})`);
     return;
@@ -78,13 +99,16 @@ const savantEst = (inputTokens: number, maxOut: number) => estimateRequestCost(i
 
 let subq: SubqClient;
 
-/** A raw call that bypasses the guards, to see what SubQ itself does. */
+/**
+ * A raw call that bypasses the guards, to see what SubQ itself does. The content-type header
+ * is sent only with a body (SubQ refuses an empty JSON body on DELETE).
+ */
 async function raw(method: string, path: string, body?: unknown, extraHeaders: Record<string, string> = {}) {
   const res = await subq.transport(`${subq.config.baseURL}${path}`, {
     method,
     headers: {
       authorization: `Bearer ${KEY}`,
-      "content-type": "application/json",
+      ...(body !== undefined ? { "content-type": "application/json" } : {}),
       [HDR_SKIP_GUARDS]: "1",
       [HDR_POOL]: "savant",
       ...extraHeaders,
@@ -115,12 +139,22 @@ const tinyChat = (extra: Record<string, unknown> = {}) => ({
 // ---------------------------------------------------------------------------
 
 describe.skipIf(!LIVE)("SubQ live suite (SUBQ_LIVE=1, capped at $1.00)", () => {
-  beforeAll(() => {
+  beforeAll(async () => {
     if (!KEY) throw new Error("SUBQ_LIVE=1 but SUBQ_API_KEY is not set.");
     subq = createSubq({ apiKey: KEY, onWarning: () => {} });
+    // The first call is a free GET /models, without retries. If it can't reach SubQ at all,
+    // stop the whole suite with one clear message instead of recording a failure per test.
+    try {
+      await raw("GET", "/models", undefined, { [HDR_POOL]: "none", [HDR_MAX_RETRIES]: "0" });
+    } catch (err) {
+      if (!isConnectionFailure(err)) throw err;
+      aborted = abortMessage(err);
+      throw new Error(aborted);
+    }
   });
 
   afterAll(() => {
+    if (aborted) return; // keep any earlier results file; nothing ran
     const date = new Date().toISOString().slice(0, 10);
     const lines = [
       `# subq-toolkit live results, ${date}`,
@@ -250,13 +284,22 @@ describe.skipIf(!LIVE)("SubQ live suite (SUBQ_LIVE=1, capped at $1.00)", () => {
 
   it("Q10 subq-snap-latest echo", async () => {
     await spend("Q10: does a subq-snap-latest reply echo the alias or subq-snap-1.3?", 0.001, async () => {
-      const snap = createDecisions({ apiKey: KEY, model: "subq-snap-latest", onWarning: () => {} });
-      const res = await snap.decide({ state: "hello", questions: { greeting: q.yesNo("Is this a greeting?") } });
-      return { outcome: { answers: res.answers, usage: res.usage }, cost: res.cost };
+      // A raw call, so the reply's own `model` field is recorded as SubQ sent it.
+      const r = await raw(
+        "POST",
+        "/systemone",
+        { model: "subq-snap-latest", state: "hello", questions: { greeting: q.yesNo("Is this a greeting?") } },
+        { [HDR_POOL]: "shared" },
+      );
+      const usage = r.json?.usage;
+      return {
+        outcome: { status: r.status, model: r.json?.model ?? null, error: r.json?.error ?? r.json?.detail, answers: r.json?.answers, usage },
+        cost: usage ? estimateCost(usage, { model: "subq-snap-latest" }) : null,
+      };
     });
   });
 
-  it("Q11 subq-snap-1.2 limits (5 images, 129 questions, 256 options)", async () => {
+  it("Q11 subq-snap-1.2 limits (5 images, 129 questions, 255 vs 256 options)", async () => {
     const png = { base64: PNG_1X1, mediaType: "image/png" as const };
     const snap = createDecisions({ apiKey: KEY, model: "subq-snap-1.2", validate: false, onWarning: () => {} });
     await spend("Q11a: subq-snap-1.2 with 5 images", 0.002, async () => {
@@ -268,11 +311,17 @@ describe.skipIf(!LIVE)("SubQ live suite (SUBQ_LIVE=1, capped at $1.00)", () => {
       const res = await snap.decide({ state: "numbers", questions });
       return { outcome: { ok: true, answered: Object.keys(res.answers).length }, cost: res.cost };
     });
-    await spend("Q11c: subq-snap-1.2 with 256 options", 0.005, async () => {
-      const options = Array.from({ length: 256 }, (_, i) => `opt_${i}`);
-      const res = await snap.decide({ state: "pick opt_7", questions: { pick: q.choice("Which option is named?", options) } });
-      return { outcome: { ok: true, choice: res.answers.pick.choice }, cost: res.cost };
-    });
+    // 255 vs 256 options, on 1.2 and on 1.3, with a state that names one option.
+    const optionsTest = async (label: string, model: string, count: number) =>
+      spend(label, 0.005, async () => {
+        const client = createDecisions({ apiKey: KEY, model, validate: false, onWarning: () => {} });
+        const options = Array.from({ length: count }, (_, i) => `opt_${i}`);
+        const res = await client.decide({ state: "The user selected opt_7.", questions: { pick: q.choice("Which option did the user select?", options) } });
+        return { outcome: { ok: true, choice: res.answers.pick.choice }, cost: res.cost };
+      });
+    await optionsTest("Q11c: subq-snap-1.2 with 255 options", "subq-snap-1.2", 255);
+    await optionsTest("Q11d: subq-snap-1.2 with 256 options", "subq-snap-1.2", 256);
+    await optionsTest("Q11e: subq-snap-1.3 with 256 options", "subq-snap-1.3", 256);
   });
 
   it("Q12 header time on a long non-streaming reasoning call (opt-in: SUBQ_LIVE_SLOW=1)", async () => {

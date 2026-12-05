@@ -7,6 +7,12 @@
     "name": "drhema",
     "url": "https://wln.ai"
   },
+  "contributors": [
+    {
+      "name": "WLN",
+      "url": "https://wln.ai"
+    }
+  ],
   "homepage": "https://github.com/dublyo/subq#readme",
   "repository": {
     "type": "git",
